@@ -93,27 +93,55 @@ export async function getDashboardStatus() {
     }
   }
 
-  // Optional GitHub Actions recent runs
-  let ghRuns: Array<{ id: number; status: string; conclusion: string | null; created_at: string; html_url: string }> = [];
+  // Optional GitHub Actions recent runs + whether each run has rendered MP4 release assets
+  let ghRuns: Array<{
+    id: number;
+    status: string;
+    conclusion: string | null;
+    created_at: string;
+    hasVideo: boolean;
+  }> = [];
   const ghToken = process.env.GITHUB_TOKEN;
   const ghRepo = process.env.GITHUB_REPO;
   if (ghToken && ghRepo) {
     try {
-      const res = await fetch(`https://api.github.com/repos/${ghRepo}/actions/runs?per_page=5`, {
-        headers: {
-          Authorization: `Bearer ${ghToken}`,
-          Accept: "application/vnd.github+json",
-        },
-        cache: "no-store",
-      });
-      if (res.ok) {
-        const data = (await res.json()) as { workflow_runs?: typeof ghRuns };
+      const [runsRes, relRes] = await Promise.all([
+        fetch(`https://api.github.com/repos/${ghRepo}/actions/runs?per_page=8`, {
+          headers: { Authorization: `Bearer ${ghToken}`, Accept: "application/vnd.github+json" },
+          cache: "no-store",
+        }),
+        fetch(`https://api.github.com/repos/${ghRepo}/releases?per_page=15`, {
+          headers: { Authorization: `Bearer ${ghToken}`, Accept: "application/vnd.github+json" },
+          cache: "no-store",
+        }),
+      ]);
+      const releaseTagsWithMp4 = new Set<string>();
+      if (relRes.ok) {
+        const rels = (await relRes.json()) as Array<{
+          tag_name: string;
+          assets?: Array<{ name: string }>;
+        }>;
+        for (const rel of rels) {
+          if (rel.assets?.some((a) => a.name.endsWith(".mp4"))) {
+            releaseTagsWithMp4.add(rel.tag_name);
+          }
+        }
+      }
+      if (runsRes.ok) {
+        const data = (await runsRes.json()) as {
+          workflow_runs?: Array<{
+            id: number;
+            status: string;
+            conclusion: string | null;
+            created_at: string;
+          }>;
+        };
         ghRuns = (data.workflow_runs || []).map((r) => ({
           id: r.id,
           status: r.status,
           conclusion: r.conclusion,
           created_at: r.created_at,
-          html_url: r.html_url,
+          hasVideo: releaseTagsWithMp4.has(`run-${r.id}`),
         }));
       }
     } catch {

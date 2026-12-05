@@ -136,6 +136,7 @@ export async function triggerGitHubWorkflow(opts: {
   mode: string;
   dryRun: boolean;
   prompt?: string;
+  feedback?: string;
   model?: string;
   format?: string;
   voice?: string;
@@ -163,6 +164,7 @@ export async function triggerGitHubWorkflow(opts: {
           mode: opts.mode,
           dry_run: String(opts.dryRun),
           prompt: opts.prompt || "",
+          feedback: opts.feedback || "",
           model: opts.model || "gemini-2.5-flash",
           format: opts.format || "both",
           voice: opts.voice || "en-US-AndrewMultilingualNeural",

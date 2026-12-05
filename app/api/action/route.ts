@@ -12,6 +12,7 @@ export async function POST(req: NextRequest) {
       mode?: string;
       dryRun?: boolean;
       prompt?: string;
+      feedback?: string;
       model?: string;
       format?: string;
       voice?: string;
@@ -24,6 +25,7 @@ export async function POST(req: NextRequest) {
         mode: body.mode || "full",
         dryRun: body.dryRun !== false,
         prompt: body.prompt,
+        feedback: body.feedback,
         model: body.model,
         format: body.format,
         voice: body.voice,

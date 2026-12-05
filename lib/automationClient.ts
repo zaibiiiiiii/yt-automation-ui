@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { getConnectedYouTubeChannel } from "./youtube";
 
 function getLocalDir(): string | null {
   const rel = process.env.AUTOMATION_DIR || "../yt-automation";
@@ -120,8 +121,11 @@ export async function getDashboardStatus() {
     }
   }
 
+  const youtube = await getConnectedYouTubeChannel();
+
   return {
     mode: localDir ? "local+remote" : "remote",
+    youtube,
     killSwitchFlag,
     guardrails,
     quota,

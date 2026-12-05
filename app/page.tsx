@@ -5,6 +5,17 @@ import { useCallback, useEffect, useState } from "react";
 
 interface StatusData {
   mode: string;
+  youtube?: {
+    connected: boolean;
+    oauthConfigured: boolean;
+    id?: string;
+    title?: string;
+    customUrl?: string;
+    thumbnail?: string;
+    subscribers?: string;
+    views?: string;
+    videos?: string;
+  };
   killSwitchFlag: boolean;
   guardrails: {
     strikes: number;
@@ -57,6 +68,8 @@ export default function StudioPage() {
   const [previewOnly, setPreviewOnly] = useState(true);
   const [activeRunId, setActiveRunId] = useState<number | null>(null);
   const [playerFormat, setPlayerFormat] = useState<"9x16" | "16x9">("9x16");
+  const [publishTitle, setPublishTitle] = useState("");
+  const [publishPrivacy, setPublishPrivacy] = useState<"private" | "unlisted" | "public">("private");
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
@@ -136,7 +149,34 @@ export default function StudioPage() {
             <h1 className="text-2xl font-bold text-white">Video Studio</h1>
             <p className="text-sm text-slate-400">Create, review, improve, and publish videos in one place.</p>
           </div>
-          <div className="flex items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-3">
+            {data?.youtube?.connected ? (
+              <div className="flex items-center gap-2.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5">
+                {data.youtube.thumbnail && (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={data.youtube.thumbnail}
+                    alt={data.youtube.title || "Channel"}
+                    className="h-7 w-7 rounded-full"
+                  />
+                )}
+                <div className="text-left">
+                  <div className="text-xs font-bold text-white leading-tight">
+                    {data.youtube.title}
+                  </div>
+                  <div className="text-[11px] text-emerald-300 leading-tight">
+                    {data.youtube.customUrl || data.youtube.id} • {data.youtube.subscribers || "0"} subs
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <a
+                href="/api/youtube/auth"
+                className="rounded-lg border border-amber-400/50 bg-amber-400/10 px-3.5 py-2 text-xs font-semibold text-amber-300 hover:bg-amber-400/20"
+              >
+                {data?.youtube?.oauthConfigured ? "Connect YouTube Account" : "YouTube Not Connected"}
+              </a>
+            )}
             <button
               onClick={() => void load()}
               className="rounded-lg border border-white/15 px-3.5 py-2 text-xs font-semibold hover:bg-white/10"
@@ -431,6 +471,68 @@ export default function StudioPage() {
                     src={`/api/video?runId=${activeRunId}&format=${playerFormat}`}
                   />
                 </div>
+
+                {/* Direct Publish to Connected YouTube Channel */}
+                <div className="rounded-xl border border-white/10 bg-[#07090D] p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="text-sm font-bold text-white">
+                      Publish Directly to YouTube{" "}
+                      {data?.youtube?.connected ? (
+                        <span className="text-emerald-400">({data.youtube.title})</span>
+                      ) : (
+                        <span className="text-amber-400">(Connect YouTube first)</span>
+                      )}
+                    </div>
+                  </div>
+                  <div className="grid gap-3 sm:grid-cols-3">
+                    <input
+                      type="text"
+                      value={publishTitle}
+                      onChange={(e) => setPublishTitle(e.target.value)}
+                      placeholder={`Video Title (default: Batch #${activeRunId})`}
+                      className="sm:col-span-2 rounded-lg border border-white/10 bg-[#0D1118] px-3 py-2 text-xs text-white focus:border-amber-400 focus:outline-none"
+                    />
+                    <select
+                      value={publishPrivacy}
+                      onChange={(e) => setPublishPrivacy(e.target.value as typeof publishPrivacy)}
+                      className="rounded-lg border border-white/10 bg-[#0D1118] px-3 py-2 text-xs text-white focus:border-amber-400 focus:outline-none"
+                    >
+                      <option value="private">Private (Safe)</option>
+                      <option value="unlisted">Unlisted</option>
+                      <option value="public">Public</option>
+                    </select>
+                  </div>
+                  <button
+                    disabled={busy || !data?.youtube?.connected}
+                    onClick={async () => {
+                      setBusy(true);
+                      setMsg(null);
+                      setErr(null);
+                      try {
+                        const res = await fetch("/api/youtube/publish", {
+                          method: "POST",
+                          headers: { "Content-Type": "application/json" },
+                          body: JSON.stringify({
+                            runId: activeRunId,
+                            format: playerFormat,
+                            title: publishTitle || undefined,
+                            privacyStatus: publishPrivacy,
+                          }),
+                        });
+                        const json = (await res.json()) as { url?: string; error?: string };
+                        if (!res.ok) setErr(json.error || "Upload failed");
+                        else setMsg(`Published to YouTube! ${json.url || ""}`);
+                      } catch {
+                        setErr("Upload request failed");
+                      } finally {
+                        setBusy(false);
+                      }
+                    }}
+                    className="rounded-lg bg-emerald-400 px-5 py-2 text-xs font-bold text-slate-950 hover:bg-emerald-300 disabled:opacity-40"
+                  >
+                    {busy ? "Uploading..." : `Publish ${playerFormat} to YouTube`}
+                  </button>
+                </div>
               </div>
             )}
 
@@ -548,25 +650,78 @@ export default function StudioPage() {
               </div>
             </div>
 
-            <div className="rounded-2xl border border-white/10 bg-[#0D1118] p-6 flex flex-wrap gap-3">
-              <button
-                disabled={busy}
-                onClick={() =>
-                  void runAction({ action: "trigger_workflow", mode: "moderate", dryRun: false }, "Comment moderation started")
-                }
-                className="rounded-lg border border-white/15 px-4 py-2 text-xs font-semibold hover:bg-white/10"
-              >
-                Clean Up Spam Comments Now
-              </button>
-              <button
-                disabled={busy}
-                onClick={() =>
-                  void runAction({ action: "trigger_workflow", mode: "analytics", dryRun: false }, "Analytics refresh started")
-                }
-                className="rounded-lg border border-white/15 px-4 py-2 text-xs font-semibold hover:bg-white/10"
-              >
-                Refresh YouTube Analytics
-              </button>
+            <div className="rounded-2xl border border-white/10 bg-[#0D1118] p-6 space-y-4">
+              <div>
+                <h2 className="text-lg font-bold text-white">Autonomous Channel Agents</h2>
+                <p className="text-xs text-slate-400">
+                  Specialized agents running on schedule to grow, protect, and optimize your YouTube channel.
+                </p>
+              </div>
+              <div className="grid gap-3 md:grid-cols-2">
+                {[
+                  {
+                    name: "1. Scout & Trend Agent",
+                    schedule: "Daily 11:00 UTC",
+                    role: "Scans HN, Reddit, RSS, GitHub, Google Trends & YouTube Most Popular; enforces 14-day deduplication.",
+                    mode: "produce",
+                  },
+                  {
+                    name: "2. Script & Fact-Check Agent",
+                    schedule: "On every video",
+                    role: "Writes sourced scripts across Gemini / GPT models and drops any claim without a verified source ID.",
+                    mode: "produce",
+                  },
+                  {
+                    name: "3. Director & QA Agent",
+                    schedule: "On every video",
+                    role: "Generates voiceover, validates image year/license/privacy, renders 9:16 + 16:9 at -14 LUFS, checks silence/black frames.",
+                    mode: "produce",
+                  },
+                  {
+                    name: "4. Community & Moderation Agent",
+                    schedule: "Every hour (:15)",
+                    role: "Holds spam/links/slurs for review, skips hostile/political threads, and auto-replies to low-risk comments.",
+                    mode: "moderate",
+                  },
+                  {
+                    name: "5. Growth & Analytics Agent",
+                    schedule: "Daily 11:00 UTC",
+                    role: "Reads YouTube retention, CTR & swipe-away stats, ranks winning hooks/lengths, and trips the Kill Switch if retention drops.",
+                    mode: "analytics",
+                  },
+                  {
+                    name: "6. Full Autopilot (All Agents)",
+                    schedule: "Daily 11:00 UTC",
+                    role: "Runs Analytics → Scout → Script → Render → QA → Publish → Moderation end-to-end.",
+                    mode: "full",
+                  },
+                ].map((ag) => (
+                  <div
+                    key={ag.name}
+                    className="rounded-xl border border-white/10 bg-[#07090D] p-4 flex flex-col justify-between gap-3"
+                  >
+                    <div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-sm font-bold text-white">{ag.name}</span>
+                        <span className="text-[11px] font-mono text-amber-400">{ag.schedule}</span>
+                      </div>
+                      <p className="mt-1.5 text-xs text-slate-400">{ag.role}</p>
+                    </div>
+                    <button
+                      disabled={busy}
+                      onClick={() =>
+                        void runAction(
+                          { action: "trigger_workflow", mode: ag.mode, dryRun: previewOnly },
+                          `${ag.name} started`
+                        )
+                      }
+                      className="self-start rounded-lg border border-white/15 px-3 py-1.5 text-xs font-semibold hover:bg-white/10 disabled:opacity-40"
+                    >
+                      Run Agent Now
+                    </button>
+                  </div>
+                ))}
+              </div>
             </div>
           </section>
         )}

@@ -25,8 +25,7 @@ export default function LoginPage() {
         setError(data.error || "Invalid login");
         return;
       }
-      router.push("/");
-      router.refresh();
+      window.location.href = "/";
     } catch {
       setError("Network error");
     } finally {

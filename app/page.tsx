@@ -55,6 +55,8 @@ export default function StudioPage() {
   const [format, setFormat] = useState("both");
   const [voice, setVoice] = useState("en-US-AndrewMultilingualNeural");
   const [previewOnly, setPreviewOnly] = useState(true);
+  const [activeRunId, setActiveRunId] = useState<number | null>(null);
+  const [playerFormat, setPlayerFormat] = useState<"9x16" | "16x9">("9x16");
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
@@ -341,17 +343,31 @@ export default function StudioPage() {
                           {new Date(r.created_at).toLocaleString()}
                         </div>
                       </div>
-                      <div className="flex items-center gap-3">
+                      <div className="flex flex-wrap items-center gap-2.5">
                         <span className={`rounded-full px-3 py-1 text-xs font-semibold ${st.color}`}>
                           {st.label}
                         </span>
                         {r.status === "completed" && r.conclusion === "success" && (
-                          <a
-                            href={`/api/artifact?runId=${r.id}`}
-                            className="rounded-lg bg-white/10 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-white/20"
-                          >
-                            Download Video (.zip)
-                          </a>
+                          <>
+                            <button
+                              onClick={() => setActiveRunId(r.id)}
+                              className="rounded-lg bg-amber-400 px-3.5 py-1.5 text-xs font-bold text-slate-950 hover:bg-amber-300"
+                            >
+                              Watch Video
+                            </button>
+                            <a
+                              href={`/api/video?runId=${r.id}&format=9x16&download=1`}
+                              className="rounded-lg bg-white/10 px-3 py-1.5 text-xs font-semibold text-white hover:bg-white/20"
+                            >
+                              9:16 MP4
+                            </a>
+                            <a
+                              href={`/api/video?runId=${r.id}&format=16x9&download=1`}
+                              className="rounded-lg bg-white/10 px-3 py-1.5 text-xs font-semibold text-white hover:bg-white/20"
+                            >
+                              16:9 MP4
+                            </a>
+                          </>
                         )}
                       </div>
                     </div>
@@ -359,6 +375,64 @@ export default function StudioPage() {
                 })}
               </div>
             </div>
+
+            {/* In-App Web Video Player */}
+            {activeRunId && (
+              <div className="rounded-2xl border border-amber-400/40 bg-[#0D1118] p-6 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h3 className="text-base font-bold text-white">
+                      Video Preview — Batch #{activeRunId}
+                    </h3>
+                    <p className="text-xs text-slate-400">
+                      Watch directly in your browser or download either format.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={() => setPlayerFormat("9x16")}
+                      className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${
+                        playerFormat === "9x16"
+                          ? "bg-amber-400 text-slate-950"
+                          : "bg-white/10 text-slate-300"
+                      }`}
+                    >
+                      9:16 Short
+                    </button>
+                    <button
+                      onClick={() => setPlayerFormat("16x9")}
+                      className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${
+                        playerFormat === "16x9"
+                          ? "bg-amber-400 text-slate-950"
+                          : "bg-white/10 text-slate-300"
+                      }`}
+                    >
+                      16:9 Wide
+                    </button>
+                    <button
+                      onClick={() => setActiveRunId(null)}
+                      className="rounded-lg border border-white/15 px-3 py-1.5 text-xs text-slate-300 hover:bg-white/10"
+                    >
+                      Close
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex justify-center rounded-xl bg-black p-3">
+                  <video
+                    key={`${activeRunId}-${playerFormat}`}
+                    controls
+                    playsInline
+                    className={
+                      playerFormat === "9x16"
+                        ? "max-h-[540px] rounded-lg"
+                        : "w-full max-h-[540px] rounded-lg"
+                    }
+                    src={`/api/video?runId=${activeRunId}&format=${playerFormat}`}
+                  />
+                </div>
+              </div>
+            )}
 
             {/* Give Feedback & Re-Create */}
             <div className="rounded-2xl border border-white/10 bg-[#0D1118] p-6 space-y-4">

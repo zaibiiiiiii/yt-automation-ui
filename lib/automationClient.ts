@@ -132,7 +132,14 @@ export async function getDashboardStatus() {
   };
 }
 
-export async function triggerGitHubWorkflow(mode: string, dryRun: boolean) {
+export async function triggerGitHubWorkflow(opts: {
+  mode: string;
+  dryRun: boolean;
+  prompt?: string;
+  model?: string;
+  format?: string;
+  voice?: string;
+}) {
   const ghToken = process.env.GITHUB_TOKEN;
   const ghRepo = process.env.GITHUB_REPO;
   const workflow = process.env.GITHUB_WORKFLOW || "yt-automation.yml";
@@ -152,7 +159,14 @@ export async function triggerGitHubWorkflow(mode: string, dryRun: boolean) {
       },
       body: JSON.stringify({
         ref: "main",
-        inputs: { mode, dry_run: String(dryRun) },
+        inputs: {
+          mode: opts.mode,
+          dry_run: String(opts.dryRun),
+          prompt: opts.prompt || "",
+          model: opts.model || "gemini-2.5-flash",
+          format: opts.format || "both",
+          voice: opts.voice || "en-US-AndrewMultilingualNeural",
+        },
       }),
     }
   );
@@ -161,7 +175,7 @@ export async function triggerGitHubWorkflow(mode: string, dryRun: boolean) {
     const text = await res.text();
     throw new Error(`GitHub dispatch failed (${res.status}): ${text}`);
   }
-  return { dispatched: true, mode, dryRun };
+  return { dispatched: true, ...opts };
 }
 
 export function toggleLocalKillSwitch(enable: boolean) {

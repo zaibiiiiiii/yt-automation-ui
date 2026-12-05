@@ -46,6 +46,10 @@ export default function DashboardPage() {
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [dryRun, setDryRun] = useState(true);
+  const [prompt, setPrompt] = useState("");
+  const [model, setModel] = useState("gemini-2.5-flash");
+  const [format, setFormat] = useState("both");
+  const [voice, setVoice] = useState("en-US-AndrewMultilingualNeural");
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
@@ -206,13 +210,13 @@ export default function DashboardPage() {
           </div>
         </section>
 
-        {/* Remote GitHub Actions Runner */}
+        {/* Prompt & Multi-Model Studio */}
         <section className="rounded-xl border border-white/10 bg-[#0D1118] p-6">
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div>
-              <h2 className="text-lg font-bold text-white">Pipeline Runner (GitHub Actions)</h2>
+              <h2 className="text-lg font-bold text-white">Prompt &amp; Multi-Model Studio</h2>
               <p className="text-xs text-slate-400">
-                Dispatches scheduled or on-demand runs via workflow_dispatch.
+                Enter a custom topic/narration prompt (or leave blank to auto-scout) and dispatch across multiple models.
               </p>
             </div>
             <label className="flex items-center gap-2 text-xs text-slate-300">
@@ -226,13 +230,70 @@ export default function DashboardPage() {
             </label>
           </div>
 
+          <div className="mt-4 space-y-4">
+            <textarea
+              rows={3}
+              value={prompt}
+              onChange={(e) => setPrompt(e.target.value)}
+              placeholder="Optional custom prompt or narration (e.g., 'Explain how the 1914 borders triggered World War I in 30 seconds...'). Leave blank to auto-scout trending topics."
+              className="w-full rounded-lg border border-white/10 bg-[#07090D] p-3 text-sm text-white placeholder:text-slate-500 focus:border-amber-400 focus:outline-none"
+            />
+
+            <div className="grid gap-3 sm:grid-cols-3">
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">Script Model</label>
+                <select
+                  value={model}
+                  onChange={(e) => setModel(e.target.value)}
+                  className="w-full rounded-lg border border-white/10 bg-[#07090D] px-3 py-2 text-xs text-white focus:border-amber-400 focus:outline-none"
+                >
+                  <option value="gemini-2.5-flash">Gemini 2.5 Flash (Fast)</option>
+                  <option value="gemini-2.5-pro">Gemini 2.5 Pro (Deep)</option>
+                  <option value="gpt-4o-mini">OpenAI GPT-4o Mini</option>
+                  <option value="gpt-4o">OpenAI GPT-4o</option>
+                  <option value="deterministic-offline">Deterministic Offline (Zero API)</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">Format</label>
+                <select
+                  value={format}
+                  onChange={(e) => setFormat(e.target.value)}
+                  className="w-full rounded-lg border border-white/10 bg-[#07090D] px-3 py-2 text-xs text-white focus:border-amber-400 focus:outline-none"
+                >
+                  <option value="both">Both (9:16 Short + 16:9)</option>
+                  <option value="9x16">9:16 Vertical Short</option>
+                  <option value="16x9">16:9 YouTube Master</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">Narrator Voice</label>
+                <select
+                  value={voice}
+                  onChange={(e) => setVoice(e.target.value)}
+                  className="w-full rounded-lg border border-white/10 bg-[#07090D] px-3 py-2 text-xs text-white focus:border-amber-400 focus:outline-none"
+                >
+                  <option value="en-US-AndrewMultilingualNeural">Andrew (Documentary)</option>
+                  <option value="en-US-GuyNeural">Guy (Crisp US)</option>
+                  <option value="en-GB-RyanNeural">Ryan (British)</option>
+                  <option value="en-US-AvaNeural">Ava (Neutral)</option>
+                </select>
+              </div>
+            </div>
+          </div>
+
           <div className="mt-4 flex flex-wrap gap-3">
             {["full", "produce", "moderate", "analytics"].map((m) => (
               <button
                 key={m}
                 disabled={busy}
                 onClick={() =>
-                  void runAction({ action: "trigger_workflow", mode: m, dryRun }, `Trigger ${m}`)
+                  void runAction(
+                    { action: "trigger_workflow", mode: m, dryRun, prompt, model, format, voice },
+                    `Trigger ${m}`
+                  )
                 }
                 className="rounded-lg bg-amber-400 px-4 py-2 text-xs font-bold uppercase tracking-wider text-slate-950 hover:bg-amber-300 disabled:opacity-50"
               >

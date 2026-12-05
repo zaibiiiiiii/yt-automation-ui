@@ -11,12 +11,23 @@ export async function POST(req: NextRequest) {
       action: string;
       mode?: string;
       dryRun?: boolean;
+      prompt?: string;
+      model?: string;
+      format?: string;
+      voice?: string;
       enable?: boolean;
       videoId?: string;
     };
 
     if (body.action === "trigger_workflow") {
-      const result = await triggerGitHubWorkflow(body.mode || "full", body.dryRun !== false);
+      const result = await triggerGitHubWorkflow({
+        mode: body.mode || "full",
+        dryRun: body.dryRun !== false,
+        prompt: body.prompt,
+        model: body.model,
+        format: body.format,
+        voice: body.voice,
+      });
       return NextResponse.json(result);
     }
     if (body.action === "toggle_kill_switch") {

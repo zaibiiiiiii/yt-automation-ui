@@ -1,36 +1,30 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# YT Automation UI
 
-## Getting Started
+Control panel for the [`yt-automation`](../yt-automation) pipeline: trigger runs, review the approval queue, watch quota/guardrail status, preview renders, and publish to YouTube.
 
-First, run the development server:
+## Setup
 
 ```bash
+npm ci
+cp .env.example .env.local   # fill in values (see below)
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+## Environment
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+| Variable | Purpose |
+|---|---|
+| `AUTH_SECRET` | ≥16 chars; signs sessions and encrypts the YouTube token cookie |
+| `ADMIN_USERNAME` / `ADMIN_PASSWORD` | Single admin login (replace with real user accounts before multi-client use) |
+| `GITHUB_TOKEN` / `GITHUB_REPO` | Fine-grained token (Actions: read/write, Contents: read) and `owner/yt-automation` |
+| `AUTOMATION_DIR` | Local path to the pipeline repo (local dev only; not available on Vercel) |
+| `YT_CLIENT_ID` / `YT_CLIENT_SECRET` | Google OAuth client for the YouTube connect flow |
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## Deploy notes
 
-## Learn More
+- Vercel's filesystem is read-only: queue approvals and the kill switch must go through the GitHub API (or a database) in production, not local files.
+- Login attempts are rate-limited in memory per instance. Use a shared store before running this for clients.
 
-To learn more about Next.js, take a look at the following resources:
+## Scripts
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+`npm run dev` · `npm run build` · `npm run lint`

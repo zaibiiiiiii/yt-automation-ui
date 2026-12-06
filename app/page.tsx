@@ -121,7 +121,7 @@ export default function StudioPage() {
   // Create tab
   const [prompt, setPrompt] = useState("");
   const [feedback, setFeedback] = useState("");
-  const [model, setModel] = useState("gemini-2.5-flash");
+  const [model, setModel] = useState("gemini-3.5-flash-lite");
   const [format, setFormat] = useState("both");
   const [voice, setVoice] = useState("en-US-AndrewMultilingualNeural");
   const [voicePreviewPlaying, setVoicePreviewPlaying] = useState(false);
@@ -526,7 +526,7 @@ export default function StudioPage() {
                   onChange={(e) => setModel(e.target.value)}
                   className="w-full rounded-lg border border-white/10 bg-[#07090D] px-3 py-2.5 text-sm text-white focus:border-amber-400 focus:outline-none"
                 >
-                  <option value="gemini-2.5-flash">Gemini Fast (Recommended)</option>
+                  <option value="gemini-3.5-flash-lite">Gemini Flash-Lite (Recommended)</option>
                   <option value="gemini-2.5-pro">Gemini Pro (Deep Script)</option>
                   <option value="gpt-4o-mini">GPT-4o Mini</option>
                   <option value="gpt-4o">GPT-4o</option>

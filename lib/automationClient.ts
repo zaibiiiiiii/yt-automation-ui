@@ -200,7 +200,7 @@ export async function triggerGitHubWorkflow(opts: {
           dry_run: String(opts.dryRun),
           prompt: opts.prompt || "",
           feedback: opts.feedback || "",
-          model: opts.model || "gemini-2.5-flash",
+          model: opts.model || "gemini-3.5-flash-lite",
           format: opts.format || "both",
           voice: opts.voice || "en-US-AndrewMultilingualNeural",
         },

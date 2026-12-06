@@ -17,7 +17,7 @@ function readJsonSafe<T>(filePath: string, fallback: T): T {
   }
 }
 
-export async function getDashboardStatus() {
+export async function getDashboardStatus(refreshTokenOverride?: string | null) {
   const localDir = getLocalDir();
 
   const guardrails = localDir
@@ -149,7 +149,7 @@ export async function getDashboardStatus() {
     }
   }
 
-  const youtube = await getConnectedYouTubeChannel();
+  const youtube = await getConnectedYouTubeChannel(refreshTokenOverride);
 
   return {
     mode: localDir ? "local+remote" : "remote",

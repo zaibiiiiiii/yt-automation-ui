@@ -25,7 +25,7 @@ export default function LoginPage() {
         setError(data.error || "Invalid login");
         return;
       }
-      window.location.href = "/";
+      router.replace("/");
     } catch {
       setError("Network error");
     } finally {
@@ -48,8 +48,9 @@ export default function LoginPage() {
 
         <form onSubmit={onSubmit} className="space-y-4">
           <div>
-            <label className="block text-xs font-medium text-slate-300 mb-1.5">Username</label>
+            <label htmlFor="username" className="block text-xs font-medium text-slate-300 mb-1.5">Username</label>
             <input
+              id="username"
               type="text"
               required
               autoComplete="username"
@@ -61,8 +62,9 @@ export default function LoginPage() {
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-slate-300 mb-1.5">Password</label>
+            <label htmlFor="password" className="block text-xs font-medium text-slate-300 mb-1.5">Password</label>
             <input
+              id="password"
               type="password"
               required
               autoComplete="current-password"

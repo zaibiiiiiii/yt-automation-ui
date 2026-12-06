@@ -1,4 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
+import { randomBytes } from "node:crypto";
+
+const OAUTH_STATE_COOKIE = "yt_auto_oauth_state";
 
 export async function GET(req: NextRequest) {
   const clientId = process.env.YT_CLIENT_ID;
@@ -25,6 +28,16 @@ export async function GET(req: NextRequest) {
   authUrl.searchParams.set("scope", scope);
   authUrl.searchParams.set("access_type", "offline");
   authUrl.searchParams.set("prompt", "consent");
+  const state = randomBytes(32).toString("base64url");
+  authUrl.searchParams.set("state", state);
 
-  return NextResponse.redirect(authUrl.toString());
+  const response = NextResponse.redirect(authUrl.toString());
+  response.cookies.set(OAUTH_STATE_COOKIE, state, {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: process.env.NODE_ENV === "production",
+    path: "/api/youtube/callback",
+    maxAge: 10 * 60,
+  });
+  return response;
 }

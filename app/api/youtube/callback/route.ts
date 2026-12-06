@@ -1,12 +1,25 @@
 import { NextRequest, NextResponse } from "next/server";
+import { encryptAppSecret, YT_REFRESH_COOKIE } from "@/lib/auth";
+
+const OAUTH_STATE_COOKIE = "yt_auto_oauth_state";
 
 export async function GET(req: NextRequest) {
   const code = req.nextUrl.searchParams.get("code");
+  const state = req.nextUrl.searchParams.get("state");
+  const expectedState = req.cookies.get(OAUTH_STATE_COOKIE)?.value;
   const clientId = process.env.YT_CLIENT_ID;
   const clientSecret = process.env.YT_CLIENT_SECRET;
 
+  if (!state || !expectedState || state !== expectedState) {
+    const response = NextResponse.redirect(new URL("/?youtubeError=oauth_state", req.nextUrl.origin));
+    response.cookies.set(OAUTH_STATE_COOKIE, "", { path: "/api/youtube/callback", maxAge: 0 });
+    return response;
+  }
+
   if (!code || !clientId || !clientSecret) {
-    return NextResponse.json({ error: "Missing OAuth code or client credentials" }, { status: 400 });
+    const response = NextResponse.redirect(new URL("/?youtubeError=oauth_config", req.nextUrl.origin));
+    response.cookies.set(OAUTH_STATE_COOKIE, "", { path: "/api/youtube/callback", maxAge: 0 });
+    return response;
   }
 
   const redirectUri = `${req.nextUrl.origin}/api/youtube/callback`;
@@ -24,19 +37,28 @@ export async function GET(req: NextRequest) {
 
   const data = (await res.json()) as { refresh_token?: string; error?: string; error_description?: string };
   if (!res.ok || !data.refresh_token) {
-    return NextResponse.json(
-      { error: data.error_description || data.error || "Failed to obtain refresh token" },
-      { status: 400 }
-    );
+    const response = NextResponse.redirect(new URL("/?youtubeError=oauth_exchange", req.nextUrl.origin));
+    response.cookies.set(OAUTH_STATE_COOKIE, "", { path: "/api/youtube/callback", maxAge: 0 });
+    return response;
   }
 
-  const html = `<!doctype html>
-<html><body style="background:#07090D;color:#F4F6FA;font-family:system-ui;padding:40px;max-width:680px;margin:auto">
-  <h2 style="color:#F5B700">YouTube Connected!</h2>
-  <p>Copy this <strong>YT_REFRESH_TOKEN</strong> and save it in Vercel Environment Variables and GitHub Actions Secrets:</p>
-  <pre style="background:#0D1118;padding:16px;border-radius:10px;border:1px solid #333;overflow-x:auto">${data.refresh_token}</pre>
-  <a href="/" style="display:inline-block;margin-top:20px;padding:10px 20px;background:#F5B700;color:#07090D;font-weight:bold;border-radius:8px;text-decoration:none">Back to Video Studio</a>
-</body></html>`;
-
-  return new NextResponse(html, { status: 200, headers: { "Content-Type": "text/html" } });
+  const encryptedRefreshToken = await encryptAppSecret(data.refresh_token);
+  const response = NextResponse.redirect(new URL("/?youtubeConnected=1", req.nextUrl.origin));
+  response.headers.set("Cache-Control", "no-store");
+  response.headers.set("Referrer-Policy", "no-referrer");
+  response.cookies.set(YT_REFRESH_COOKIE, encryptedRefreshToken, {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: process.env.NODE_ENV === "production",
+    path: "/api",
+    maxAge: 60 * 60 * 24 * 90,
+  });
+  response.cookies.set(OAUTH_STATE_COOKIE, "", {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: process.env.NODE_ENV === "production",
+    path: "/api/youtube/callback",
+    maxAge: 0,
+  });
+  return response;
 }

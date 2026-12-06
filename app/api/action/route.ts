@@ -4,9 +4,13 @@ import {
   toggleLocalKillSwitch,
   triggerGitHubWorkflow,
 } from "@/lib/automationClient";
+import { hasSameOrigin } from "@/lib/request-security";
 
 export async function POST(req: NextRequest) {
   try {
+    if (!hasSameOrigin(req)) {
+      return NextResponse.json({ error: "Invalid request origin" }, { status: 403 });
+    }
     const body = (await req.json()) as {
       action: string;
       mode?: string;

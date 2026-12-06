@@ -1,4 +1,5 @@
 export const SESSION_COOKIE = "yt_auto_session";
+export const YT_REFRESH_COOKIE = "yt_auto_yt_refresh";
 const SESSION_TTL_SEC = 60 * 60 * 24 * 7; // 7 days
 
 function getSecret(): string {
@@ -35,6 +36,51 @@ async function hmacHex(payload: string): Promise<string> {
   );
   const sig = await crypto.subtle.sign("HMAC", key, enc.encode(payload));
   return toHex(sig);
+}
+
+function encodeBase64Url(bytes: Uint8Array): string {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+}
+
+function decodeBase64Url(value: string): Uint8Array {
+  const base64 = value.replace(/-/g, "+").replace(/_/g, "/");
+  const binary = atob(base64 + "=".repeat((4 - (base64.length % 4)) % 4));
+  return Uint8Array.from(binary, (char) => char.charCodeAt(0));
+}
+
+async function encryptionKey(): Promise<CryptoKey> {
+  const material = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(getSecret()));
+  return crypto.subtle.importKey("raw", material, { name: "AES-GCM" }, false, ["encrypt", "decrypt"]);
+}
+
+/** Encrypt a short secret for storage in an HttpOnly cookie. */
+export async function encryptAppSecret(value: string): Promise<string> {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ciphertext = await crypto.subtle.encrypt(
+    { name: "AES-GCM", iv },
+    await encryptionKey(),
+    new TextEncoder().encode(value)
+  );
+  return `${encodeBase64Url(iv)}.${encodeBase64Url(new Uint8Array(ciphertext))}`;
+}
+
+/** Decrypt a secret created by encryptAppSecret; invalid or stale values return null. */
+export async function decryptAppSecret(value: string | undefined): Promise<string | null> {
+  if (!value) return null;
+  const [ivPart, ciphertextPart, ...extra] = value.split(".");
+  if (!ivPart || !ciphertextPart || extra.length > 0) return null;
+  try {
+    const plaintext = await crypto.subtle.decrypt(
+      { name: "AES-GCM", iv: Uint8Array.from(decodeBase64Url(ivPart)) },
+      await encryptionKey(),
+      Uint8Array.from(decodeBase64Url(ciphertextPart))
+    );
+    return new TextDecoder().decode(plaintext);
+  } catch {
+    return null;
+  }
 }
 
 export async function signSession(username: string): Promise<string> {

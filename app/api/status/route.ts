@@ -1,9 +1,11 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { getDashboardStatus } from "@/lib/automationClient";
+import { decryptAppSecret, YT_REFRESH_COOKIE } from "@/lib/auth";
 
-export async function GET() {
+export async function GET(req: NextRequest) {
   try {
-    const status = await getDashboardStatus();
+    const refreshToken = await decryptAppSecret(req.cookies.get(YT_REFRESH_COOKIE)?.value);
+    const status = await getDashboardStatus(refreshToken);
     return NextResponse.json(status);
   } catch (err) {
     return NextResponse.json(

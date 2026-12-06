@@ -1,8 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { SESSION_COOKIE, signSession, verifyCredentials } from "@/lib/auth";
+import { hasSameOrigin } from "@/lib/request-security";
 
 export async function POST(req: NextRequest) {
   try {
+    if (!hasSameOrigin(req)) {
+      return NextResponse.json({ error: "Invalid request origin" }, { status: 403 });
+    }
     const body = (await req.json()) as { username?: string; password?: string };
     const username = String(body.username || "").trim();
     const password = String(body.password || "");

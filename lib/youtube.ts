@@ -1,7 +1,7 @@
-export async function getYouTubeAccessTokenFromEnv(): Promise<string | null> {
+export async function getYouTubeAccessTokenFromEnv(refreshTokenOverride?: string | null): Promise<string | null> {
   const clientId = process.env.YT_CLIENT_ID;
   const clientSecret = process.env.YT_CLIENT_SECRET;
-  const refreshToken = process.env.YT_REFRESH_TOKEN;
+  const refreshToken = refreshTokenOverride || process.env.YT_REFRESH_TOKEN;
   if (!clientId || !clientSecret || !refreshToken) return null;
 
   const body = new URLSearchParams({
@@ -34,9 +34,9 @@ export interface ConnectedChannel {
   oauthConfigured: boolean;
 }
 
-export async function getConnectedYouTubeChannel(): Promise<ConnectedChannel> {
+export async function getConnectedYouTubeChannel(refreshTokenOverride?: string | null): Promise<ConnectedChannel> {
   const oauthConfigured = Boolean(process.env.YT_CLIENT_ID && process.env.YT_CLIENT_SECRET);
-  const token = await getYouTubeAccessTokenFromEnv();
+  const token = await getYouTubeAccessTokenFromEnv(refreshTokenOverride);
   if (!token) {
     return { connected: false, oauthConfigured };
   }

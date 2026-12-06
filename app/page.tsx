@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useState } from "react";
 
 interface StatusData {
   mode: string;
@@ -35,10 +35,6 @@ interface StatusData {
     bestHoursUtc?: number[];
   } | null;
   queue: Array<{ videoId: string; title: string; matched: string[]; approved: boolean }>;
-  recentAudits: Array<{
-    videoId: string;
-    events: Array<{ ts: string; stage: string; status: string }>;
-  }>;
   ghRuns: Array<{
     id: number;
     status: string;
@@ -48,55 +44,143 @@ interface StatusData {
   }>;
 }
 
+interface ChannelVideo {
+  id: string;
+  title: string;
+  publishedAt: string;
+  thumbnail: string;
+  privacyStatus: string;
+  views: string;
+  likes: string;
+}
+
+interface UploadResult {
+  complete?: boolean;
+  error?: string;
+  nextOffset?: number;
+  url?: string;
+}
+
+async function transferInChunks(
+  fileSize: number,
+  chunkSize: number,
+  readChunk: (start: number, endExclusive: number) => Promise<Blob>,
+  onProgress: (value: number) => void
+): Promise<UploadResult> {
+  let offset = 0;
+  let chunksSent = 0;
+
+  while (offset < fileSize) {
+    if (++chunksSent > Math.ceil(fileSize / (256 * 1024)) + 8) {
+      throw new Error("Upload made too many retries. Start it again.");
+    }
+    const endExclusive = Math.min(offset + chunkSize, fileSize);
+    const blob = await readChunk(offset, endExclusive);
+    if (blob.size !== endExclusive - offset) throw new Error("Could not read the next video chunk");
+
+    const response = await fetch("/api/youtube/upload-file", {
+      method: "PUT",
+      headers: {
+        "Content-Type": "application/octet-stream",
+        "Content-Range": `bytes ${offset}-${endExclusive - 1}/${fileSize}`,
+      },
+      body: blob,
+    });
+    const result = (await response.json()) as UploadResult;
+    if (!response.ok) throw new Error(result.error || "Video upload failed");
+    if (result.complete) {
+      onProgress(100);
+      return result;
+    }
+
+    const nextOffset = Number(result.nextOffset);
+    if (!Number.isSafeInteger(nextOffset) || nextOffset <= offset || nextOffset > endExclusive) {
+      throw new Error("YouTube did not confirm this upload chunk. Start the upload again.");
+    }
+    offset = nextOffset;
+    onProgress(Math.min(99, Math.round((offset / fileSize) * 100)));
+  }
+
+  throw new Error("YouTube did not finalize the uploaded video");
+}
+
 const STARTER_IDEAS = [
   "Explain how the 1914 European borders triggered World War I in 30 seconds",
   "How one line of forgotten code cost Knight Capital $440 million in 45 minutes",
-  "",
 ];
 
 export default function StudioPage() {
   const router = useRouter();
-  const [tab, setTab] = useState<"create" | "review" | "health">("create");
+  const [tab, setTab] = useState<"create" | "review" | "upload" | "account">("create");
   const [data, setData] = useState<StatusData | null>(null);
+  const [channelVideos, setChannelVideos] = useState<ChannelVideo[]>([]);
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
 
+  // Create tab
   const [prompt, setPrompt] = useState("");
   const [feedback, setFeedback] = useState("");
   const [model, setModel] = useState("gemini-2.5-flash");
   const [format, setFormat] = useState("both");
   const [voice, setVoice] = useState("en-US-AndrewMultilingualNeural");
   const [previewOnly, setPreviewOnly] = useState(true);
+
+  // Review tab
   const [activeRunId, setActiveRunId] = useState<number | null>(null);
   const [playerFormat, setPlayerFormat] = useState<"9x16" | "16x9">("9x16");
   const [publishTitle, setPublishTitle] = useState("");
   const [publishPrivacy, setPublishPrivacy] = useState<"private" | "unlisted" | "public">("private");
+
+  // Upload own video tab
+  const [uploadFile, setUploadFile] = useState<File | null>(null);
+  const [upTitle, setUpTitle] = useState("");
+  const [upDesc, setUpDesc] = useState("");
+  const [upTags, setUpTags] = useState("history, documentary, shorts");
+  const [upPrivacy, setUpPrivacy] = useState<"private" | "unlisted" | "public">("private");
+  const [upSchedule, setUpSchedule] = useState("");
+  const [upSynthetic, setUpSynthetic] = useState(true);
+  const [uploadProgress, setUploadProgress] = useState(0);
+
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
     try {
-      const res = await fetch("/api/status", { cache: "no-store" });
+      const [res, vidRes] = await Promise.all([
+        fetch("/api/status", { cache: "no-store" }),
+        fetch("/api/youtube/videos", { cache: "no-store" }),
+      ]);
       if (res.status === 401) {
         router.push("/login");
         return;
       }
       const json = (await res.json()) as StatusData;
       setData(json);
+      if (vidRes.ok) {
+        const vjson = (await vidRes.json()) as { videos?: ChannelVideo[] };
+        setChannelVideos(vjson.videos || []);
+      }
     } catch {
-      setErr("Could not refresh status");
+      setErr("Could not refresh studio status");
     }
   }, [router]);
 
   useEffect(() => {
     let active = true;
-    fetch("/api/status", { cache: "no-store" })
-      .then(async (res) => {
+    Promise.all([
+      fetch("/api/status", { cache: "no-store" }),
+      fetch("/api/youtube/videos", { cache: "no-store" }),
+    ])
+      .then(async ([res, vidRes]) => {
         if (res.status === 401) {
           router.push("/login");
           return;
         }
         const json = (await res.json()) as StatusData;
         if (active) setData(json);
+        if (vidRes.ok) {
+          const vjson = (await vidRes.json()) as { videos?: ChannelVideo[] };
+          if (active) setChannelVideos(vjson.videos || []);
+        }
       })
       .catch(() => {
         if (active) setErr("Could not load studio status");
@@ -106,7 +190,16 @@ export default function StudioPage() {
     };
   }, [router]);
 
-  async function runAction(payload: Record<string, unknown>, successText: string) {
+  useEffect(() => {
+    const hasInProgress = data?.ghRuns?.some((r) => r.status !== "completed");
+    if (!hasInProgress) return;
+    const timer = setInterval(() => {
+      void load();
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [data?.ghRuns, load]);
+
+  async function runAction(payload: Record<string, unknown>, successText: string): Promise<boolean> {
     setBusy(true);
     setMsg(null);
     setErr(null);
@@ -119,12 +212,115 @@ export default function StudioPage() {
       const json = (await res.json()) as { error?: string };
       if (!res.ok) {
         setErr(json.error || "Something went wrong");
+        return false;
       } else {
         setMsg(successText);
         await load();
+        return true;
       }
     } catch {
       setErr("Network error — please try again");
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleDirectFileUpload(e: FormEvent) {
+    e.preventDefault();
+    if (!uploadFile) {
+      setErr("Please choose an MP4 file first");
+      return;
+    }
+    if ((upPrivacy === "public" || upSchedule) && !window.confirm(
+      upSchedule
+        ? `Schedule “${upTitle || uploadFile.name}” to become public on YouTube at the selected time?`
+        : `Publish “${upTitle || uploadFile.name}” publicly to YouTube now?`
+    )) return;
+
+    setBusy(true);
+    setMsg(null);
+    setErr(null);
+    setUploadProgress(0);
+    try {
+      const initRes = await fetch("/api/youtube/upload-file", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          fileSize: uploadFile.size,
+          title: upTitle || uploadFile.name.replace(/\.[^.]+$/, ""),
+          description: upDesc,
+          tags: upTags,
+          privacyStatus: upPrivacy,
+          publishAt: upSchedule ? new Date(upSchedule).toISOString() : "",
+          containsSyntheticMedia: upSynthetic,
+        }),
+      });
+      const init = (await initRes.json()) as { fileSize?: number; chunkSize?: number; error?: string };
+      if (!initRes.ok || !init.fileSize || !init.chunkSize) throw new Error(init.error || "Could not start upload");
+
+      const result = await transferInChunks(
+        init.fileSize,
+        init.chunkSize,
+        async (start, endExclusive) => uploadFile.slice(start, endExclusive),
+        setUploadProgress
+      );
+      setMsg(`Uploaded to YouTube! ${result.url || ""}`);
+      setUploadFile(null);
+      setUpTitle("");
+      setUpDesc("");
+      setUpSchedule("");
+      await load();
+    } catch (error) {
+      setErr(error instanceof Error ? error.message : "Upload failed");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handlePublishGeneratedVideo() {
+    if (!activeRunId) return;
+    if (publishPrivacy === "public" && !window.confirm(
+      `Publish video batch #${activeRunId} publicly to YouTube now?`
+    )) return;
+
+    setBusy(true);
+    setMsg(null);
+    setErr(null);
+    setUploadProgress(0);
+    try {
+      const initRes = await fetch("/api/youtube/publish", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          runId: activeRunId,
+          format: playerFormat,
+          title: publishTitle || undefined,
+          privacyStatus: publishPrivacy,
+        }),
+      });
+      const init = (await initRes.json()) as { fileSize?: number; chunkSize?: number; error?: string };
+      if (!initRes.ok || !init.fileSize || !init.chunkSize) throw new Error(init.error || "Could not start publish");
+
+      const result = await transferInChunks(
+        init.fileSize,
+        init.chunkSize,
+        async (start, endExclusive) => {
+          const response = await fetch(`/api/video?runId=${activeRunId}&format=${playerFormat}`, {
+            headers: { Range: `bytes=${start}-${endExclusive - 1}` },
+            cache: "no-store",
+          });
+          if (!response.ok || response.status !== 206) {
+            throw new Error("Could not read the next video segment from this run");
+          }
+          return response.blob();
+        },
+        setUploadProgress
+      );
+      setMsg(`Published to YouTube! ${result.url || ""}`);
+      await load();
+    } catch (error) {
+      setErr(error instanceof Error ? error.message : "Publish failed");
     } finally {
       setBusy(false);
     }
@@ -135,16 +331,6 @@ export default function StudioPage() {
     router.push("/login");
   }
 
-  // Auto-poll every 5s while any run is in progress
-  useEffect(() => {
-    const hasInProgress = data?.ghRuns?.some((r) => r.status !== "completed");
-    if (!hasInProgress) return;
-    const timer = setInterval(() => {
-      void load();
-    }, 5000);
-    return () => clearInterval(timer);
-  }, [data?.ghRuns, load]);
-
   const friendlyRunStatus = (status: string, conclusion: string | null, hasVideo?: boolean) => {
     if (status !== "completed") return { label: "Creating video...", color: "text-amber-300 bg-amber-400/15" };
     if (conclusion === "success" && hasVideo) return { label: "Ready to Watch", color: "text-emerald-300 bg-emerald-400/15" };
@@ -154,16 +340,19 @@ export default function StudioPage() {
 
   return (
     <main className="min-h-screen bg-[#07090D] text-slate-100 p-5 md:p-10">
-      <div className="mx-auto max-w-4xl space-y-6">
-        {/* Top Bar */}
+      <div className="mx-auto max-w-5xl space-y-6">
+        {/* Header */}
         <header className="flex flex-wrap items-center justify-between gap-4 border-b border-white/10 pb-5">
           <div>
             <h1 className="text-2xl font-bold text-white">Video Studio</h1>
-            <p className="text-sm text-slate-400">Create, review, improve, and publish videos in one place.</p>
+            <p className="text-sm text-slate-400">Create, review, upload, and manage your YouTube channel.</p>
           </div>
           <div className="flex flex-wrap items-center gap-3">
             {data?.youtube?.connected ? (
-              <div className="flex items-center gap-2.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5">
+              <button
+                onClick={() => setTab("account")}
+                className="flex items-center gap-2.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 text-left hover:bg-emerald-500/20"
+              >
                 {data.youtube.thumbnail && (
                   // eslint-disable-next-line @next/next/no-img-element
                   <img
@@ -172,21 +361,19 @@ export default function StudioPage() {
                     className="h-7 w-7 rounded-full"
                   />
                 )}
-                <div className="text-left">
-                  <div className="text-xs font-bold text-white leading-tight">
-                    {data.youtube.title}
-                  </div>
+                <div>
+                  <div className="text-xs font-bold text-white leading-tight">{data.youtube.title}</div>
                   <div className="text-[11px] text-emerald-300 leading-tight">
                     {data.youtube.customUrl || data.youtube.id} • {data.youtube.subscribers || "0"} subs
                   </div>
                 </div>
-              </div>
+              </button>
             ) : (
               <a
                 href="/api/youtube/auth"
                 className="rounded-lg border border-amber-400/50 bg-amber-400/10 px-3.5 py-2 text-xs font-semibold text-amber-300 hover:bg-amber-400/20"
               >
-                {data?.youtube?.oauthConfigured ? "Connect YouTube Account" : "YouTube Not Connected"}
+                Connect YouTube Account
               </a>
             )}
             <button
@@ -204,20 +391,19 @@ export default function StudioPage() {
           </div>
         </header>
 
-        {/* Simple 3-Tab Navigation */}
-        <nav className="flex gap-2 rounded-xl border border-white/10 bg-[#0D1118] p-1.5">
+        {/* 4-Tab Navigation */}
+        <nav className="grid grid-cols-2 sm:grid-cols-4 gap-2 rounded-xl border border-white/10 bg-[#0D1118] p-1.5">
           {[
-            { id: "create", label: "1. Create Video" },
-            { id: "review", label: "2. Review & Improve" },
-            { id: "health", label: "3. Channel Health" },
+            { id: "create", label: "1. Create with AI" },
+            { id: "review", label: "2. Review & Publish" },
+            { id: "upload", label: "3. Upload Own Video" },
+            { id: "account", label: "4. Account & Agents" },
           ].map((t) => (
             <button
               key={t.id}
               onClick={() => setTab(t.id as typeof tab)}
-              className={`flex-1 rounded-lg px-4 py-2.5 text-sm font-semibold transition ${
-                tab === t.id
-                  ? "bg-amber-400 text-slate-950"
-                  : "text-slate-300 hover:bg-white/5"
+              className={`rounded-lg px-3 py-2.5 text-xs sm:text-sm font-semibold transition ${
+                tab === t.id ? "bg-amber-400 text-slate-950" : "text-slate-300 hover:bg-white/5"
               }`}
             >
               {t.label}
@@ -226,23 +412,23 @@ export default function StudioPage() {
         </nav>
 
         {msg && (
-          <div className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-300">
+          <div role="status" aria-live="polite" className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-300">
             {msg}
           </div>
         )}
         {err && (
-          <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-300">
+          <div role="alert" aria-live="assertive" className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-300">
             {err}
           </div>
         )}
 
-        {/* TAB 1: CREATE */}
+        {/* TAB 1: CREATE WITH AI */}
         {tab === "create" && (
           <section className="rounded-2xl border border-white/10 bg-[#0D1118] p-6 space-y-5">
             <div>
               <h2 className="text-lg font-bold text-white">What video do you want to make?</h2>
               <p className="text-xs text-slate-400 mt-1">
-                Describe your idea or paste your narration. Leave it blank to automatically pick a trending topic.
+                Describe your idea or paste narration. Leave blank to auto-pick a trending topic.
               </p>
             </div>
 
@@ -270,13 +456,16 @@ export default function StudioPage() {
               </button>
             </div>
 
+            <label htmlFor="video-prompt" className="block text-xs font-medium text-slate-300 mb-1.5">Video topic or direction <span className="font-normal text-slate-500">(leave blank to research a fresh topic)</span></label>
             <textarea
+              id="video-prompt"
               rows={4}
               value={prompt}
               onChange={(e) => setPrompt(e.target.value)}
               placeholder="Example: Make a 30-second suspense video on how one line of code crashed Wall Street..."
               className="w-full rounded-xl border border-white/10 bg-[#07090D] p-4 text-sm text-white placeholder:text-slate-500 focus:border-amber-400 focus:outline-none"
             />
+            <p className="-mt-2 text-xs leading-relaxed text-slate-500">Each run researches live sources, writes a scene-by-scene script, and renders timed captions, motion graphics, and sourced visuals. It looks for licensed video clips on Wikimedia Commons and uses web images or original graphics when no suitable clip is available.</p>
 
             <div className="grid gap-4 sm:grid-cols-3">
               <div>
@@ -293,7 +482,6 @@ export default function StudioPage() {
                   <option value="deterministic-offline">Exact Prompt (No Rewrite)</option>
                 </select>
               </div>
-
               <div>
                 <label className="block text-xs font-medium text-slate-300 mb-1.5">Video Size</label>
                 <select
@@ -306,7 +494,6 @@ export default function StudioPage() {
                   <option value="16x9">YouTube Video (Wide)</option>
                 </select>
               </div>
-
               <div>
                 <label className="block text-xs font-medium text-slate-300 mb-1.5">Voice</label>
                 <select
@@ -330,55 +517,39 @@ export default function StudioPage() {
                   onChange={(e) => setPreviewOnly(e.target.checked)}
                   className="h-4 w-4 accent-amber-400"
                 />
-                Preview only (do not publish to YouTube yet)
+                Preview first before publishing to YouTube
               </label>
 
               <button
                 disabled={busy}
                 onClick={async () => {
-                  await runAction(
-                    {
-                      action: "trigger_workflow",
-                      mode: "produce",
-                      dryRun: previewOnly,
-                      prompt,
-                      model,
-                      format,
-                      voice,
-                    },
-                    "Video creation started! Switch to '2. Review & Improve' to track progress."
+                  if (!previewOnly && !window.confirm(
+                    "This run can upload a video to YouTube after it passes automated checks. Continue?"
+                  )) return;
+                  const started = await runAction(
+                    { action: "trigger_workflow", mode: "produce", dryRun: previewOnly, prompt, model, format, voice },
+                    "Video creation started! Tracking progress in '2. Review & Publish'."
                   );
-                  setTab("review");
+                  if (started) setTab("review");
                 }}
                 className="rounded-xl bg-amber-400 px-7 py-3 text-sm font-bold text-slate-950 hover:bg-amber-300 disabled:opacity-50"
               >
-                {busy ? "Starting..." : "Create Video"}
+                  {busy ? "Starting..." : previewOnly ? "Create Preview" : "Create & Schedule"}
               </button>
             </div>
           </section>
         )}
 
-        {/* TAB 2: REVIEW & IMPROVE */}
+        {/* TAB 2: REVIEW & PUBLISH */}
         {tab === "review" && (
           <section className="space-y-5">
-            {/* Recent Runs */}
             <div className="rounded-2xl border border-white/10 bg-[#0D1118] p-6">
               <div className="flex items-center justify-between">
-                <h2 className="text-lg font-bold text-white">Your Video Runs</h2>
-                <button
-                  onClick={() => void load()}
-                  className="text-xs text-amber-400 hover:underline"
-                >
-                  Check for updates
+                <h2 className="text-lg font-bold text-white">Your Generated Videos</h2>
+                <button onClick={() => void load()} className="text-xs text-amber-400 hover:underline">
+                  Refresh list
                 </button>
               </div>
-
-              {(!data?.ghRuns || data.ghRuns.length === 0) && (
-                <p className="mt-3 text-sm text-slate-400">
-                  No video runs yet. Go to &ldquo;1. Create Video&rdquo; to start your first one.
-                </p>
-              )}
-
               <div className="mt-4 space-y-3">
                 {data?.ghRuns.map((r) => {
                   const st = friendlyRunStatus(r.status, r.conclusion, r.hasVideo);
@@ -388,12 +559,8 @@ export default function StudioPage() {
                       className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/10 bg-[#07090D] p-4"
                     >
                       <div>
-                        <div className="text-sm font-semibold text-white">
-                          Video Batch #{r.id}
-                        </div>
-                        <div className="text-xs text-slate-400">
-                          {new Date(r.created_at).toLocaleString()}
-                        </div>
+                        <div className="text-sm font-semibold text-white">Video Batch #{r.id}</div>
+                        <div className="text-xs text-slate-400">{new Date(r.created_at).toLocaleString()}</div>
                       </div>
                       <div className="flex flex-wrap items-center gap-2.5">
                         <span className={`rounded-full px-3 py-1 text-xs font-semibold ${st.color}`}>
@@ -428,25 +595,15 @@ export default function StudioPage() {
               </div>
             </div>
 
-            {/* In-App Web Video Player */}
             {activeRunId && (
               <div className="rounded-2xl border border-amber-400/40 bg-[#0D1118] p-6 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <h3 className="text-base font-bold text-white">
-                      Video Preview — Batch #{activeRunId}
-                    </h3>
-                    <p className="text-xs text-slate-400">
-                      Watch directly in your browser or download either format.
-                    </p>
-                  </div>
+                  <h3 className="text-base font-bold text-white">Video Preview — Batch #{activeRunId}</h3>
                   <div className="flex items-center gap-2">
                     <button
                       onClick={() => setPlayerFormat("9x16")}
                       className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${
-                        playerFormat === "9x16"
-                          ? "bg-amber-400 text-slate-950"
-                          : "bg-white/10 text-slate-300"
+                        playerFormat === "9x16" ? "bg-amber-400 text-slate-950" : "bg-white/10 text-slate-300"
                       }`}
                     >
                       9:16 Short
@@ -454,16 +611,14 @@ export default function StudioPage() {
                     <button
                       onClick={() => setPlayerFormat("16x9")}
                       className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${
-                        playerFormat === "16x9"
-                          ? "bg-amber-400 text-slate-950"
-                          : "bg-white/10 text-slate-300"
+                        playerFormat === "16x9" ? "bg-amber-400 text-slate-950" : "bg-white/10 text-slate-300"
                       }`}
                     >
                       16:9 Wide
                     </button>
                     <button
                       onClick={() => setActiveRunId(null)}
-                      className="rounded-lg border border-white/15 px-3 py-1.5 text-xs text-slate-300 hover:bg-white/10"
+                      className="rounded-lg border border-white/15 px-3 py-1.5 text-xs text-slate-300"
                     >
                       Close
                     </button>
@@ -475,26 +630,19 @@ export default function StudioPage() {
                     key={`${activeRunId}-${playerFormat}`}
                     controls
                     playsInline
-                    className={
-                      playerFormat === "9x16"
-                        ? "max-h-[540px] rounded-lg"
-                        : "w-full max-h-[540px] rounded-lg"
-                    }
+                    className={playerFormat === "9x16" ? "max-h-[520px] rounded-lg" : "w-full max-h-[520px] rounded-lg"}
                     src={`/api/video?runId=${activeRunId}&format=${playerFormat}`}
                   />
                 </div>
 
-                {/* Direct Publish to Connected YouTube Channel */}
                 <div className="rounded-xl border border-white/10 bg-[#07090D] p-4 space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="text-sm font-bold text-white">
-                      Publish Directly to YouTube{" "}
-                      {data?.youtube?.connected ? (
-                        <span className="text-emerald-400">({data.youtube.title})</span>
-                      ) : (
-                        <span className="text-amber-400">(Connect YouTube first)</span>
-                      )}
-                    </div>
+                  <div className="text-sm font-bold text-white">
+                    Publish Directly to YouTube{" "}
+                    {data?.youtube?.connected ? (
+                      <span className="text-emerald-400">({data.youtube.title})</span>
+                    ) : (
+                      <span className="text-amber-400">(Connect YouTube in Tab 4 first)</span>
+                    )}
                   </div>
                   <div className="grid gap-3 sm:grid-cols-3">
                     <input
@@ -516,68 +664,31 @@ export default function StudioPage() {
                   </div>
                   <button
                     disabled={busy || !data?.youtube?.connected}
-                    onClick={async () => {
-                      setBusy(true);
-                      setMsg(null);
-                      setErr(null);
-                      try {
-                        const res = await fetch("/api/youtube/publish", {
-                          method: "POST",
-                          headers: { "Content-Type": "application/json" },
-                          body: JSON.stringify({
-                            runId: activeRunId,
-                            format: playerFormat,
-                            title: publishTitle || undefined,
-                            privacyStatus: publishPrivacy,
-                          }),
-                        });
-                        const json = (await res.json()) as { url?: string; error?: string };
-                        if (!res.ok) setErr(json.error || "Upload failed");
-                        else setMsg(`Published to YouTube! ${json.url || ""}`);
-                      } catch {
-                        setErr("Upload request failed");
-                      } finally {
-                        setBusy(false);
-                      }
-                    }}
+                    onClick={() => void handlePublishGeneratedVideo()}
                     className="rounded-lg bg-emerald-400 px-5 py-2 text-xs font-bold text-slate-950 hover:bg-emerald-300 disabled:opacity-40"
                   >
-                    {busy ? "Uploading..." : `Publish ${playerFormat} to YouTube`}
+                    {busy ? `Uploading ${uploadProgress}%...` : `Publish ${playerFormat} to YouTube`}
                   </button>
+                  {busy && <progress aria-label="YouTube upload progress" max={100} value={uploadProgress} className="h-2 w-full accent-emerald-400" />}
                 </div>
               </div>
             )}
 
-            {/* Give Feedback & Re-Create */}
             <div className="rounded-2xl border border-white/10 bg-[#0D1118] p-6 space-y-4">
-              <div>
-                <h2 className="text-lg font-bold text-white">Want to improve the video?</h2>
-                <p className="text-xs text-slate-400 mt-1">
-                  Tell us what to change (pacing, hook, facts, tone) and click below to generate an improved version.
-                </p>
-              </div>
+              <h2 className="text-lg font-bold text-white">Want to improve the video?</h2>
               <textarea
                 rows={3}
                 value={feedback}
                 onChange={(e) => setFeedback(e.target.value)}
-                placeholder="Example: Make the opening hook punchier, add more suspense, and mention the exact year 1913."
+                placeholder="Tell us what to change (pacing, hook, facts, tone) and click below..."
                 className="w-full rounded-xl border border-white/10 bg-[#07090D] p-3.5 text-sm text-white placeholder:text-slate-500 focus:border-amber-400 focus:outline-none"
               />
               <button
                 disabled={busy || !feedback.trim()}
                 onClick={() =>
                   void runAction(
-                    {
-                      action: "trigger_workflow",
-                      mode: "produce",
-                      dryRun: previewOnly,
-                      prompt,
-                      feedback,
-                      model,
-                      format,
-                      voice,
-                    },
-                    "Improved version started! Check 'Your Video Runs' above in ~2 minutes."
+                    { action: "trigger_workflow", mode: "produce", dryRun: previewOnly, prompt, feedback, model, format, voice },
+                    "Improved version started! Check 'Your Generated Videos' above in ~2 minutes."
                   )
                 }
                 className="rounded-xl bg-amber-400 px-6 py-2.5 text-sm font-bold text-slate-950 hover:bg-amber-300 disabled:opacity-40"
@@ -585,88 +696,228 @@ export default function StudioPage() {
                 Apply Feedback &amp; Re-Create
               </button>
             </div>
-
-            {/* Sensitive Topic Approvals */}
-            {data?.queue && data.queue.length > 0 && (
-              <div className="rounded-2xl border border-white/10 bg-[#0D1118] p-6 space-y-3">
-                <h2 className="text-lg font-bold text-white">Waiting for Your Approval</h2>
-                {data.queue.map((item) => (
-                  <div
-                    key={item.videoId}
-                    className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/10 bg-[#07090D] p-4"
-                  >
-                    <div>
-                      <div className="text-sm font-semibold text-white">{item.title}</div>
-                      <div className="text-xs text-amber-400">Sensitive topic check</div>
-                    </div>
-                    <div className="flex gap-2">
-                      {item.approved ? (
-                        <span className="rounded-md bg-emerald-500/20 px-3 py-1 text-xs text-emerald-300">
-                          Approved
-                        </span>
-                      ) : (
-                        <>
-                          <button
-                            disabled={busy}
-                            onClick={() =>
-                              void runAction({ action: "approve_video", videoId: item.videoId }, "Approved for publishing")
-                            }
-                            className="rounded-lg bg-emerald-400 px-3.5 py-1.5 text-xs font-bold text-slate-950"
-                          >
-                            Approve &amp; Publish
-                          </button>
-                          <button
-                            disabled={busy}
-                            onClick={() =>
-                              void runAction({ action: "reject_video", videoId: item.videoId }, "Removed from queue")
-                            }
-                            className="rounded-lg bg-rose-500/20 px-3.5 py-1.5 text-xs font-semibold text-rose-300"
-                          >
-                            Reject
-                          </button>
-                        </>
-                      )}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
           </section>
         )}
 
-        {/* TAB 3: CHANNEL HEALTH */}
-        {tab === "health" && (
-          <section className="space-y-5">
-            <div className="grid gap-4 sm:grid-cols-3">
-              <div className="rounded-2xl border border-white/10 bg-[#0D1118] p-5">
-                <div className="text-xs text-slate-400">Automation Safety</div>
-                <div
-                  className={`mt-2 text-lg font-bold ${
-                    data?.killSwitchFlag ? "text-rose-400" : "text-emerald-400"
-                  }`}
+        {/* TAB 3: UPLOAD OWN VIDEO */}
+        {tab === "upload" && (
+          <section className="rounded-2xl border border-white/10 bg-[#0D1118] p-6 space-y-5">
+            <div>
+              <h2 className="text-lg font-bold text-white">Upload Your Own Video to YouTube</h2>
+              <p className="text-xs text-slate-400 mt-1">
+                Pick any MP4 from your computer, set title, description, tags, and publish or schedule directly.
+              </p>
+            </div>
+
+            {!data?.youtube?.connected && (
+              <div className="rounded-xl border border-amber-400/40 bg-amber-400/10 p-4 text-xs text-amber-200 flex flex-wrap items-center justify-between gap-3">
+                <span>Connect your YouTube account first so we know which channel to upload to.</span>
+                <a
+                  href="/api/youtube/auth"
+                  className="rounded-lg bg-amber-400 px-3.5 py-1.5 font-bold text-slate-950"
                 >
-                  {data?.killSwitchFlag ? "Paused" : "Healthy & Active"}
+                  Connect YouTube
+                </a>
+              </div>
+            )}
+
+            <form onSubmit={handleDirectFileUpload} className="space-y-4">
+              <div className="rounded-xl border-2 border-dashed border-white/15 bg-[#07090D] p-6 text-center">
+                <label htmlFor="video-file" className="mb-3 block text-sm font-semibold text-white">Choose an MP4 video</label>
+                <input
+                  id="video-file"
+                  type="file"
+                  accept="video/mp4,.mp4"
+                  onChange={(e) => setUploadFile(e.target.files?.[0] || null)}
+                  className="text-xs text-slate-300"
+                />
+                {uploadFile && (
+                  <p className="mt-2 text-xs text-emerald-400 font-mono">
+                    Selected: {uploadFile.name} ({(uploadFile.size / (1024 * 1024)).toFixed(1)} MB)
+                  </p>
+                )}
+              </div>
+
+              <label htmlFor="upload-title" className="block text-xs text-slate-400">Video title</label>
+              <input
+                id="upload-title"
+                type="text"
+                required
+                maxLength={100}
+                value={upTitle}
+                onChange={(e) => setUpTitle(e.target.value)}
+                placeholder="Video Title (e.g. How 1914 Borders Triggered WWI)"
+                className="w-full rounded-xl border border-white/10 bg-[#07090D] px-4 py-2.5 text-sm text-white focus:border-amber-400 focus:outline-none"
+              />
+
+              <label htmlFor="upload-description" className="block text-xs text-slate-400">Description</label>
+              <textarea
+                id="upload-description"
+                rows={3}
+                maxLength={5000}
+                value={upDesc}
+                onChange={(e) => setUpDesc(e.target.value)}
+                placeholder="Video description, sources, and links..."
+                className="w-full rounded-xl border border-white/10 bg-[#07090D] p-3.5 text-sm text-white focus:border-amber-400 focus:outline-none"
+              />
+
+              <div className="grid gap-4 sm:grid-cols-3">
+                <div>
+                  <label className="block text-xs text-slate-400 mb-1">Tags (comma separated)</label>
+                  <input
+                    id="upload-tags"
+                    type="text"
+                    value={upTags}
+                    onChange={(e) => setUpTags(e.target.value)}
+                    className="w-full rounded-lg border border-white/10 bg-[#07090D] px-3 py-2 text-xs text-white focus:border-amber-400 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-slate-400 mb-1">Visibility</label>
+                  <select
+                    value={upPrivacy}
+                    onChange={(e) => setUpPrivacy(e.target.value as typeof upPrivacy)}
+                    className="w-full rounded-lg border border-white/10 bg-[#07090D] px-3 py-2 text-xs text-white focus:border-amber-400 focus:outline-none"
+                  >
+                    <option value="private">Private</option>
+                    <option value="unlisted">Unlisted</option>
+                    <option value="public">Public</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs text-slate-400 mb-1">Schedule (Optional)</label>
+                  <input
+                    type="datetime-local"
+                    value={upSchedule}
+                    onChange={(e) => setUpSchedule(e.target.value)}
+                    className="w-full rounded-lg border border-white/10 bg-[#07090D] px-3 py-2 text-xs text-white focus:border-amber-400 focus:outline-none"
+                  />
                 </div>
               </div>
-              <div className="rounded-2xl border border-white/10 bg-[#0D1118] p-5">
-                <div className="text-xs text-slate-400">Today&apos;s Uploads</div>
-                <div className="mt-2 text-lg font-bold text-white">
-                  {data?.quota.uploadsToday ?? 0} of 2
+
+              <label className="flex items-center gap-2 text-xs text-slate-300">
+                <input
+                  type="checkbox"
+                  checked={upSynthetic}
+                  onChange={(e) => setUpSynthetic(e.target.checked)}
+                  className="accent-amber-400"
+                />
+                Include YouTube AI/synthetic media disclosure
+              </label>
+
+              {busy && (
+                <div className="space-y-1.5" aria-live="polite">
+                  <div className="flex justify-between text-xs text-slate-400">
+                    <span>Uploading video to YouTube</span><span>{uploadProgress}%</span>
+                  </div>
+                  <progress aria-label="YouTube upload progress" max={100} value={uploadProgress} className="h-2 w-full accent-emerald-400" />
                 </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={busy || !data?.youtube?.connected || !uploadFile}
+                className="rounded-xl bg-emerald-400 px-6 py-3 text-sm font-bold text-slate-950 hover:bg-emerald-300 disabled:opacity-40"
+              >
+                {busy ? `Uploading to YouTube (${uploadProgress}%)...` : "Upload to YouTube"}
+              </button>
+            </form>
+          </section>
+        )}
+
+        {/* TAB 4: ACCOUNT & AGENTS */}
+        {tab === "account" && (
+          <section className="space-y-5">
+            {/* Connected Account Card */}
+            <div className="rounded-2xl border border-white/10 bg-[#0D1118] p-6">
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <div>
+                  <h2 className="text-lg font-bold text-white">YouTube Channel Account</h2>
+                  <p className="text-xs text-slate-400">
+                    {data?.youtube?.connected
+                      ? `Posting as ${data.youtube.title} (${data.youtube.customUrl || data.youtube.id})`
+                      : "No YouTube channel connected yet."}
+                  </p>
+                </div>
+                <a
+                  href="/api/youtube/auth"
+                  className="rounded-lg bg-amber-400 px-4 py-2 text-xs font-bold text-slate-950 hover:bg-amber-300"
+                >
+                  {data?.youtube?.connected ? "Switch / Reconnect Channel" : "Connect YouTube Account"}
+                </a>
               </div>
-              <div className="rounded-2xl border border-white/10 bg-[#0D1118] p-5">
-                <div className="text-xs text-slate-400">Average Viewer Retention</div>
-                <div className="mt-2 text-lg font-bold text-white">
-                  {data?.analytics?.avgRetentionPct ?? "—"}%
+
+              <div className="mt-5 grid gap-4 sm:grid-cols-4">
+                <div className="rounded-xl border border-white/10 bg-[#07090D] p-4">
+                  <div className="text-xs text-slate-400">Subscribers</div>
+                  <div className="mt-1 text-lg font-bold text-white">{data?.youtube?.subscribers ?? "—"}</div>
+                </div>
+                <div className="rounded-xl border border-white/10 bg-[#07090D] p-4">
+                  <div className="text-xs text-slate-400">Total Views</div>
+                  <div className="mt-1 text-lg font-bold text-white">{data?.youtube?.views ?? "—"}</div>
+                </div>
+                <div className="rounded-xl border border-white/10 bg-[#07090D] p-4">
+                  <div className="text-xs text-slate-400">Published Videos</div>
+                  <div className="mt-1 text-lg font-bold text-white">{data?.youtube?.videos ?? "—"}</div>
+                </div>
+                <div className="rounded-xl border border-white/10 bg-[#07090D] p-4">
+                  <div className="text-xs text-slate-400">Safety Status</div>
+                  <div
+                    className={`mt-1 text-lg font-bold ${
+                      data?.killSwitchFlag || (data?.guardrails.strikes ?? 0) > 0 || (data?.guardrails.qaFailStreak ?? 0) >= 3 || (data?.guardrails.apiErrorStreak ?? 0) >= 5 || (data?.guardrails.lastAvgRetentionPct !== null && (data?.guardrails.lastAvgRetentionPct ?? 100) < 25)
+                        ? "text-rose-400"
+                        : "text-emerald-400"
+                    }`}
+                  >
+                    {data?.killSwitchFlag || (data?.guardrails.strikes ?? 0) > 0 || (data?.guardrails.qaFailStreak ?? 0) >= 3 || (data?.guardrails.apiErrorStreak ?? 0) >= 5 || (data?.guardrails.lastAvgRetentionPct !== null && (data?.guardrails.lastAvgRetentionPct ?? 100) < 25)
+                      ? "Paused"
+                      : "Healthy"}
+                  </div>
                 </div>
               </div>
             </div>
 
+            {/* Channel Videos */}
+            <div className="rounded-2xl border border-white/10 bg-[#0D1118] p-6">
+              <h2 className="text-lg font-bold text-white">Recent Channel Videos</h2>
+              {channelVideos.length === 0 ? (
+                <p className="mt-2 text-xs text-slate-400">
+                  {data?.youtube?.connected
+                    ? "No videos found on this channel yet."
+                    : "Connect your YouTube account above to manage your channel videos."}
+                </p>
+              ) : (
+                <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                  {channelVideos.map((v) => (
+                    <a
+                      key={v.id}
+                      href={`https://www.youtube.com/watch?v=${v.id}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="flex gap-3 rounded-xl border border-white/10 bg-[#07090D] p-3 hover:border-amber-400/50"
+                    >
+                      {v.thumbnail && (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img src={v.thumbnail} alt={v.title} className="h-16 w-28 rounded-lg object-cover" />
+                      )}
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-sm font-semibold text-white">{v.title}</div>
+                        <div className="mt-1 text-xs text-slate-400">
+                          {v.views} views • {v.likes} likes • {v.privacyStatus}
+                        </div>
+                      </div>
+                    </a>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Autonomous Channel Agents */}
             <div className="rounded-2xl border border-white/10 bg-[#0D1118] p-6 space-y-4">
               <div>
-                <h2 className="text-lg font-bold text-white">Autonomous Channel Agents</h2>
+                <h2 className="text-lg font-bold text-white">Automation Workflows</h2>
                 <p className="text-xs text-slate-400">
-                  Specialized agents running on schedule to grow, protect, and optimize your YouTube channel.
+                  Run a workflow on demand or let the GitHub schedule start it automatically.
                 </p>
               </div>
               <div className="grid gap-3 md:grid-cols-2">
@@ -678,15 +929,15 @@ export default function StudioPage() {
                     mode: "produce",
                   },
                   {
-                    name: "2. Script & Fact-Check Agent",
+                    name: "2. Script & Source References",
                     schedule: "On every video",
-                    role: "Writes sourced scripts across Gemini / GPT models and drops any claim without a verified source ID.",
+                    role: "Creates a narration draft and attaches source IDs. Source IDs are references; claims still need editorial fact-checking.",
                     mode: "produce",
                   },
                   {
                     name: "3. Director & QA Agent",
                     schedule: "On every video",
-                    role: "Generates voiceover, validates image year/license/privacy, renders 9:16 + 16:9 at -14 LUFS, checks silence/black frames.",
+                    role: "Builds a scene-based Remotion video with sourced Commons footage where available, open-licensed images, motion graphics, timed captions, and QA checks.",
                     mode: "produce",
                   },
                   {
@@ -696,9 +947,9 @@ export default function StudioPage() {
                     mode: "moderate",
                   },
                   {
-                    name: "5. Growth & Analytics Agent",
+                    name: "5. Retention Analytics",
                     schedule: "Daily 11:00 UTC",
-                    role: "Reads YouTube retention, CTR & swipe-away stats, ranks winning hooks/lengths, and trips the Kill Switch if retention drops.",
+                    role: "Reads average viewer retention when YouTube Analytics returns data. CTR, swipe-away, hook rankings, and best posting hours are not currently measured.",
                     mode: "analytics",
                   },
                   {
@@ -721,15 +972,18 @@ export default function StudioPage() {
                     </div>
                     <button
                       disabled={busy}
-                      onClick={() =>
+                      onClick={() => {
+                        if (ag.mode === "full" && !previewOnly && !window.confirm(
+                          "Run the full workflow? It may upload and schedule a video on YouTube after automated checks."
+                        )) return;
                         void runAction(
                           { action: "trigger_workflow", mode: ag.mode, dryRun: previewOnly },
                           `${ag.name} started`
-                        )
-                      }
+                        );
+                      }}
                       className="self-start rounded-lg border border-white/15 px-3 py-1.5 text-xs font-semibold hover:bg-white/10 disabled:opacity-40"
                     >
-                      Run Agent Now
+                      Run Workflow
                     </button>
                   </div>
                 ))}

@@ -123,6 +123,8 @@ export default function StudioPage() {
   const [model, setModel] = useState("gemini-2.5-flash");
   const [format, setFormat] = useState("both");
   const [voice, setVoice] = useState("en-US-AndrewMultilingualNeural");
+  const [voicePreviewPlaying, setVoicePreviewPlaying] = useState(false);
+  const [voicePreviewStatus, setVoicePreviewStatus] = useState("");
   const [previewOnly, setPreviewOnly] = useState(true);
 
   // Review tab
@@ -142,6 +144,52 @@ export default function StudioPage() {
   const [uploadProgress, setUploadProgress] = useState(0);
 
   const [busy, setBusy] = useState(false);
+
+  const previewNarrator = () => {
+    if (!("speechSynthesis" in window)) {
+      setVoicePreviewStatus("Voice preview is not supported in this browser.");
+      return;
+    }
+
+    const speech = window.speechSynthesis;
+    if (speech.speaking || speech.pending) {
+      speech.cancel();
+      setVoicePreviewPlaying(false);
+      setVoicePreviewStatus("Preview stopped.");
+      return;
+    }
+
+    const utterance = new SpeechSynthesisUtterance(
+      "The past is full of stories that changed the world. This is a preview of your selected narrator."
+    );
+    const locale = voice.split("-").slice(0, 2).join("-");
+    const narratorName = voice.split("-").slice(2).join("-").replace(/Neural|Multilingual/gi, "").toLowerCase();
+    const browserVoices = speech.getVoices();
+    const languageVoices = browserVoices.filter((candidate) =>
+      candidate.lang.toLowerCase().startsWith(locale.toLowerCase())
+    );
+    utterance.lang = locale;
+    utterance.rate = 0.94;
+    utterance.voice =
+      languageVoices.find((candidate) => candidate.name.toLowerCase().includes(narratorName)) ||
+      languageVoices[0] ||
+      null;
+    utterance.onstart = () => {
+      setVoicePreviewPlaying(true);
+      setVoicePreviewStatus("Playing voice sample.");
+    };
+    utterance.onend = () => {
+      setVoicePreviewPlaying(false);
+      setVoicePreviewStatus("Preview finished.");
+    };
+    utterance.onerror = (event) => {
+      setVoicePreviewPlaying(false);
+      if (event.error !== "canceled") setVoicePreviewStatus("Could not play the voice sample.");
+    };
+    speech.speak(utterance);
+  };
+
+  useEffect(() => () => window.speechSynthesis?.cancel(), []);
 
   const load = useCallback(async () => {
     try {
@@ -495,17 +543,45 @@ export default function StudioPage() {
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1.5">Voice</label>
-                <select
-                  value={voice}
-                  onChange={(e) => setVoice(e.target.value)}
-                  className="w-full rounded-lg border border-white/10 bg-[#07090D] px-3 py-2.5 text-sm text-white focus:border-amber-400 focus:outline-none"
-                >
-                  <option value="en-US-AndrewMultilingualNeural">Deep Narrator (Andrew)</option>
-                  <option value="en-US-GuyNeural">Crisp US (Guy)</option>
-                  <option value="en-GB-RyanNeural">British (Ryan)</option>
-                  <option value="en-US-AvaNeural">Female (Ava)</option>
-                </select>
+                <label htmlFor="narrator-voice" className="block text-xs font-medium text-slate-300 mb-1.5">Voice</label>
+                <div className="flex gap-2">
+                  <select
+                    id="narrator-voice"
+                    value={voice}
+                    onChange={(e) => {
+                      window.speechSynthesis?.cancel();
+                      setVoicePreviewPlaying(false);
+                      setVoicePreviewStatus("");
+                      setVoice(e.target.value);
+                    }}
+                    className="min-w-0 flex-1 rounded-lg border border-white/10 bg-[#07090D] px-3 py-2.5 text-sm text-white focus:border-amber-400 focus:outline-none"
+                  >
+                    <option value="en-US-AndrewMultilingualNeural">Deep Narrator (Andrew)</option>
+                    <option value="en-US-GuyNeural">Crisp US (Guy)</option>
+                    <option value="en-GB-RyanNeural">British (Ryan)</option>
+                    <option value="en-US-AvaNeural">Female (Ava)</option>
+                  </select>
+                  <button
+                    type="button"
+                    onClick={previewNarrator}
+                    aria-label={voicePreviewPlaying ? "Stop narrator voice preview" : "Play narrator voice preview"}
+                    aria-pressed={voicePreviewPlaying}
+                    className="inline-flex shrink-0 items-center gap-2 rounded-lg border border-white/10 bg-white/[0.04] px-3 text-xs font-semibold text-slate-200 hover:border-amber-400/40 hover:bg-amber-400/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+                  >
+                    {voicePreviewPlaying ? (
+                      <svg aria-hidden="true" viewBox="0 0 16 16" className="h-3.5 w-3.5 fill-current"><rect x="3" y="3" width="10" height="10" rx="1.5" /></svg>
+                    ) : (
+                      <svg aria-hidden="true" viewBox="0 0 16 16" className="h-3.5 w-3.5 fill-current"><path d="M4 2.9a.7.7 0 0 1 1.05-.6l8.2 4.8a1.05 1.05 0 0 1 0 1.8l-8.2 4.8A.7.7 0 0 1 4 13.1z" /></svg>
+                    )}
+                    {voicePreviewPlaying ? "Stop" : "Play voice"}
+                  </button>
+                </div>
+                <p className="mt-1.5 text-[11px] leading-4 text-slate-500">
+                  Browser preview uses its closest available voice; finished videos use the selected neural narrator.
+                </p>
+                <p role="status" aria-live="polite" className="mt-1 min-h-4 text-[11px] text-amber-300">
+                  {voicePreviewStatus}
+                </p>
               </div>
             </div>
 

@@ -40,6 +40,7 @@ interface StatusData {
     status: string;
     conclusion: string | null;
     created_at: string;
+    url?: string;
     hasVideo?: boolean;
   }>;
 }
@@ -381,8 +382,10 @@ export default function StudioPage() {
 
   const friendlyRunStatus = (status: string, conclusion: string | null, hasVideo?: boolean) => {
     if (status !== "completed") return { label: "Creating video...", color: "text-amber-300 bg-amber-400/15" };
+    if (conclusion === "cancelled") return { label: "Cancelled", color: "text-slate-300 bg-white/10" };
     if (conclusion === "success" && hasVideo) return { label: "Ready to Watch", color: "text-emerald-300 bg-emerald-400/15" };
     if (conclusion === "success") return { label: "Completed (No Video)", color: "text-slate-300 bg-white/10" };
+    if (hasVideo) return { label: "Video ready · Run sync failed", color: "text-amber-200 bg-amber-400/15" };
     return { label: "Needs Attention", color: "text-rose-300 bg-rose-400/15" };
   };
 
@@ -642,7 +645,12 @@ export default function StudioPage() {
                         <span className={`rounded-full px-3 py-1 text-xs font-semibold ${st.color}`}>
                           {st.label}
                         </span>
-                        {r.status === "completed" && r.conclusion === "success" && r.hasVideo && (
+                        {r.url && (
+                          <a href={r.url} target="_blank" rel="noreferrer" className="rounded-lg border border-white/10 px-3 py-1.5 text-xs font-semibold text-slate-300 hover:border-amber-400/40 hover:text-amber-300">
+                            Run details
+                          </a>
+                        )}
+                        {r.status === "completed" && r.hasVideo && (
                           <>
                             <button
                               onClick={() => setActiveRunId(r.id)}

@@ -99,6 +99,7 @@ export async function getDashboardStatus(refreshTokenOverride?: string | null) {
     status: string;
     conclusion: string | null;
     created_at: string;
+    url: string;
     hasVideo: boolean;
   }> = [];
   const ghToken = process.env.GITHUB_TOKEN;
@@ -134,6 +135,7 @@ export async function getDashboardStatus(refreshTokenOverride?: string | null) {
             status: string;
             conclusion: string | null;
             created_at: string;
+            html_url: string;
           }>;
         };
         ghRuns = (data.workflow_runs || []).map((r) => ({
@@ -141,6 +143,7 @@ export async function getDashboardStatus(refreshTokenOverride?: string | null) {
           status: r.status,
           conclusion: r.conclusion,
           created_at: r.created_at,
+          url: r.html_url,
           hasVideo: releaseTagsWithMp4.has(`run-${r.id}`),
         }));
       }
